@@ -1,0 +1,21 @@
+modules:
+  jira:issuePanel:
+    - key: specbridge-hello-world-issue-panel
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: specbridge
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  function:
+    - key: resolver
+      handler: index.handler
+resources:
+  - key: main
+    path: src/frontend/index.tsx
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/5e64de8e-198c-47ce-b2c9-cc59f247cc2a

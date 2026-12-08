@@ -1,0 +1,24 @@
+{
+  "name": "specbridge",
+  "version": "1.1.55-next.8",
+  "main": "src/index.ts",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "lint": "eslint src --ext .ts,.tsx",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.32",
+    "@typescript-eslint/parser": "^8.75.0",
+    "eslint": "^8.56.0",
+    "eslint-plugin-react-hooks": "^4.6.0",
+    "typescript": "^5.9.2"
+  },
+  "dependencies": {
+    "@forge/bridge": "7.5.0-next.7",
+    "@forge/react": "12.6.1-next.2",
+    "@forge/resolver": "2.0.2",
+    "react": "^18.2.0"
+  }
+}
