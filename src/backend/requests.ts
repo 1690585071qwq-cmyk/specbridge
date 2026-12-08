@@ -56,9 +56,29 @@ export function optionalBoolean(value: unknown, field: string): boolean | undefi
 
 export function textList(value: unknown, field: string): string[] {
   if (value === undefined) return [];
-  const items: unknown = typeof value === 'string' ? value.split(/[,\r\n]+/) : value;
+  let items: unknown = value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return [];
+    let parsedArray: unknown[] | undefined;
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) parsedArray = parsed;
+      } catch {
+        // Fall back to delimiter splitting for plain text that merely starts and ends with brackets.
+      }
+    }
+    if (parsedArray !== undefined) {
+      items = parsedArray;
+    } else if (/[\r\n]/.test(trimmed)) {
+      items = trimmed.split(/[\r\n]+/);
+    } else {
+      items = trimmed.split(',');
+    }
+  }
   if (!Array.isArray(items)) {
-    throw new RequestError(`${field} must be a comma- or newline-separated string or a string array.`);
+    throw new RequestError(`${field} must be a JSON string array, comma- or newline-separated string, or a string array.`);
   }
   const entries = items.map((item) => optionalText(item, field) ?? '');
   return [...new Set(entries.filter(Boolean))];

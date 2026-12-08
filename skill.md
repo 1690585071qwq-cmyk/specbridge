@@ -114,12 +114,12 @@ Whenever you work on a Jira issue with SpecBridge, **strictly execute these 3 ph
   | Parameter | Type | Required | Description |
   | :--- | :--- | :---: | :--- |
   | `issueKey` | `string` | **Yes** | Jira issue key in `PROJECT-123` format (e.g., `SPEC-12`). |
-- **Expected Output**: `ApiResponse<SpecBridgeRecord & { issue?: { summary, description, status } }>`.
+- **Expected Output**: `ApiResponse<{ issue: { key, summary, description, status? }, record: SpecBridgeRecord }>`.
 
 ---
 
 ### 4.2 `upsert-spec-and-ac`
-- **Purpose**: Create or update the issue's `refinedSummary` (User Story / technical scope) and `acceptanceCriteria` list inside the SpecBridge Jira panel.
+- **Purpose**: Create or update the issue's `refinedSummary` (User Story / technical scope) and `acceptanceCriteria` list inside the SpecBridge Jira panel. Provide `refinedSummary`, `acceptanceCriteria`, or both.
 - **When to Trigger**:
   - `get-issue-dev-pack` returns an empty `refinedSummary` or zero `acceptanceCriteria`.
   - The original Jira description is vague, underspecified, or missing edge-case validation criteria, and the user asks you to refine or break down the ticket.
@@ -131,15 +131,15 @@ Whenever you work on a Jira issue with SpecBridge, **strictly execute these 3 ph
   | Parameter | Type | Required | Description |
   | :--- | :--- | :---: | :--- |
   | `issueKey` | `string` | **Yes** | Target Jira issue key (e.g., `SPEC-12`). |
-  | `refinedSummary` | `string` | **Yes** | Concise User Story and technical scope statement (`As a ..., I want ..., so that ...` plus scope boundaries). |
-  | `acceptanceCriteria` | `string[]` (or JSON string array) | **Yes** | Ordered list of atomic, testable acceptance criteria statements (e.g., `["Panel renders readinessScore 0-100 with ProgressBar", "Invalid AC input shows inline validation error"]`). |
+  | `refinedSummary` | `string` | No* | Concise User Story and technical scope statement (`As a ..., I want ..., so that ...` plus scope boundaries). (*At least one of `refinedSummary` or `acceptanceCriteria` is required.*) |
+  | `acceptanceCriteria` | `string` (JSON string array or newline-separated string; raw `string[]` also accepted) | No* | Ordered list of atomic, testable acceptance criteria statements (e.g., `["Panel renders readinessScore 0-100 with ProgressBar", "Invalid AC input shows inline validation error"]`). (*At least one of `refinedSummary` or `acceptanceCriteria` is required.*) |
   | `source` | `'mcp' \| 'agent'` | No | Provenance marker; external IDE clients should pass `'mcp'`. |
-- **Expected Output**: `ApiResponse<SpecBridgeRecord>` containing generated/preserved AC IDs (`AC-1`, `AC-2`, ...) and recalculated `readinessScore`.
+- **Expected Output**: `ApiResponse<{ issueKey: string, addedAcIds: string[], record: SpecBridgeRecord }>` containing generated AC IDs (`AC-1`, `AC-2`, ...) and recalculated `readinessScore`.
 
 ---
 
 ### 4.3 `sync-dev-progress`
-- **Purpose**: Append a structured `DevSyncLog` entry to the Jira issue's SpecBridge timeline containing what was implemented, exact changed files, identified delivery risks, and Git branch/commit metadata.
+- **Purpose**: Append a structured `DevSyncLog` entry to the Jira issue's SpecBridge timeline containing what was implemented, exact changed files, identified delivery risks, and Git branch/commit metadata, and optionally post a summary Jira comment.
 - **When to Trigger**:
   - After implementing a milestone, completing a ticket, or preparing a Pull Request.
   - Whenever significant new technical risks, breaking changes, or blockers are discovered locally and need immediate visibility in Jira.
@@ -149,13 +149,14 @@ Whenever you work on a Jira issue with SpecBridge, **strictly execute these 3 ph
   | :--- | :--- | :---: | :--- |
   | `issueKey` | `string` | **Yes** | Target Jira issue key (e.g., `SPEC-12`). |
   | `summary` | `string` | **Yes** | Concise engineering summary of what was implemented and verified (1–4 sentences). |
-  | `changedFiles` | `string[]` (or JSON string array) | **Yes** | Repository-relative paths of files added, modified, or deleted (sourced directly from `git diff --name-only` / `git status`). |
-  | `risks` | `string[]` (or JSON string array) | No | Concrete technical risks, assumptions, migration caveats, or follow-up gaps. Pass `[]` if no risks remain. |
+  | `changedFiles` | `string` (JSON string array or comma/newline-separated string; raw `string[]` also accepted) | No | Repository-relative paths of files added, modified, or deleted (sourced directly from `git diff --name-only` / `git status`). Pass `"[]"` if none. |
+  | `risks` | `string` (JSON string array or comma/newline-separated string; raw `string[]` also accepted) | No | Concrete technical risks, assumptions, migration caveats, or follow-up gaps. Pass `"[]"` if no risks remain. |
   | `branch` | `string` | No | Active Git branch name (e.g., `feat/frontend`). |
   | `commitRef` | `string` | No | Latest short commit SHA or PR reference (e.g., `c4f9a12`). |
-  | `completedAcIds` | `string[]` (or JSON string array) | No | Optional convenience list of AC IDs verified by this sync (e.g., `["AC-1", "AC-2"]`). When granular per-AC `evidence` is needed, call `toggle-ac-status` for each AC. |
+  | `completedAcIds` | `string` (JSON string array or comma/newline-separated string; raw `string[]` also accepted) | No | Optional convenience list of AC IDs verified by this sync (e.g., `["AC-1", "AC-2"]`). When granular per-AC `evidence` is needed, call `toggle-ac-status` for each AC. |
+  | `postComment` | `boolean` | No | Set to `true` only when the user explicitly requests posting a Jira comment summarizing the progress (defaults to `false`). |
   | `source` | `'mcp' \| 'agent'` | No | Provenance marker; external IDE clients should pass `'mcp'`. |
-- **Expected Output**: `ApiResponse<SpecBridgeRecord>` with the new `DevSyncLog` entry and updated `readinessScore`.
+- **Expected Output**: `ApiResponse<{ issueKey: string, logId: string, completedAcIds: string[], record: SpecBridgeRecord, commentStatus: 'not_requested' | 'posted' | 'failed', commentId?: string }>` with the new `DevSyncLog` entry and updated `readinessScore`.
 
 ---
 
@@ -172,7 +173,7 @@ Whenever you work on a Jira issue with SpecBridge, **strictly execute these 3 ph
   | `done` | `boolean` | **Yes** | `true` to mark verified complete; `false` to uncheck / reopen. |
   | `evidence` | `string` | No* | Concrete verification proof (*strongly recommended whenever `done: true` or reopening*). Example: `"Verified via npm run typecheck & src/frontend/index.tsx:handleToggleAc"`. |
   | `source` | `'mcp' \| 'agent'` | No | Provenance marker; external IDE clients should pass `'mcp'`. |
-- **Expected Output**: `ApiResponse<SpecBridgeRecord>` with updated AC state and recalculated `readinessScore`.
+- **Expected Output**: `ApiResponse<{ issueKey: string, acceptanceCriterion: AcceptanceCriterion, record: SpecBridgeRecord }>` with updated AC state and recalculated `readinessScore`.
 
 ---
 

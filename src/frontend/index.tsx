@@ -121,6 +121,18 @@ type PostCommentResult = {
   message?: string;
 };
 
+type PanelDataPayload =
+  | SpecBridgeRecord
+  | {
+      issue?: {
+        key?: string;
+        summary?: string;
+        description?: string;
+        status?: string;
+      };
+      record?: Partial<SpecBridgeRecord>;
+    };
+
 /**
  * Maps each `ActionSource` (`ui`, `agent`, `mcp`) to a distinct Atlassian
  * Design System Lozenge style so reviewers can immediately tell whether an
@@ -253,6 +265,23 @@ function isSpecBridgeRecord(value: unknown): value is SpecBridgeRecord {
 }
 
 /**
+ * Extracts a `SpecBridgeRecord` candidate from either a flat record payload
+ * or the `{ issue, record }` envelope returned by `getPanelData`.
+ */
+function extractRecordCandidate(data: unknown): Partial<SpecBridgeRecord> | undefined {
+  if (!data || typeof data !== 'object') {
+    return undefined;
+  }
+  if ('record' in data) {
+    const nested = (data as { record?: unknown }).record;
+    if (nested && typeof nested === 'object') {
+      return nested as Partial<SpecBridgeRecord>;
+    }
+  }
+  return data as Partial<SpecBridgeRecord>;
+}
+
+/**
  * Normalizes a potentially partial record (or initial empty issue) into a safe
  * `SpecBridgeRecord` so render logic never crashes on missing fields.
  */
@@ -379,11 +408,11 @@ const App = () => {
       }
 
       try {
-        const raw = await invoke<ApiResponse<SpecBridgeRecord>>(
+        const raw = await invoke<ApiResponse<PanelDataPayload>>(
           RESOLVER_KEYS.GET_PANEL_DATA,
           contextIssueKey ? { issueKey: contextIssueKey } : {}
         );
-        const res = unwrapApiResponse<SpecBridgeRecord>(raw);
+        const res = unwrapApiResponse<PanelDataPayload>(raw);
 
         if (!res.ok) {
           setFeedback({
@@ -397,8 +426,8 @@ const App = () => {
           return;
         }
 
-        // Normalize partial or undefined data into a safe SpecBridgeRecord so empty states render cleanly.
-        const nextRecord = normalizeRecord(res.data, contextIssueKey ?? '');
+        // Unwrap `{ issue, record }` or flat `SpecBridgeRecord` so empty states and stored records render cleanly.
+        const nextRecord = normalizeRecord(extractRecordCandidate(res.data), contextIssueKey ?? '');
         setRecord(nextRecord);
         setFeedback((prev) => (prev?.appearance === 'error' ? null : prev));
       } catch (err) {

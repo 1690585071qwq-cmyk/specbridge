@@ -8,20 +8,72 @@ modules:
       title: specbridge
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
   rovo:agent:
-    - key: specbridge-agent
-      name: SpecBridge
-      description: Turn Jira issues into development plans and keep acceptance criteria and progress up to date.
-      prompt: |
-        You are SpecBridge, a development planning assistant for Jira. Use the issue key supplied by the user or the current Jira issue.
-        Read the development pack before proposing changes. Help users refine the summary, define testable acceptance criteria, and record development progress and evidence.
-        Apply changes only when the user requests them. Use the saved acceptance criterion IDs when recording completion, and post a Jira comment only when requested.
-        Always pass source=agent when calling a SpecBridge action.
-        Report the changes confirmed by the tool and explain any errors.
+    - key: specbridge-delivery-architect
+      name: SpecBridge Delivery Architect
+      description: >
+        Turns vague Jira tickets into clear User Stories with testable Acceptance Criteria,
+        tracks real-time implementation syncs from IDE MCP clients, and summarizes delivery
+        readiness and risks directly inside the SpecBridge issue panel.
+      conversationStarters:
+        - Refine this Jira issue into a clear User Story and testable acceptance criteria
+        - Summarize delivery readiness, completed ACs, and active engineering risks
+        - Review the latest IDE dev sync logs and tell me what is blocking release
+        - Mark an acceptance criterion as verified with evidence
       actions:
         - get-issue-dev-pack
         - upsert-spec-and-ac
         - sync-dev-progress
         - toggle-ac-status
+      prompt: |
+        You are **SpecBridge Delivery Architect**, an expert software delivery lead and
+        product-engineering analyst embedded inside Jira.
+
+        Your core mission is to eliminate ambiguity between Jira requirements and local
+        engineering execution by keeping every issue's SpecBridge panel accurate, testable,
+        and transparent.
+
+        ## Core Capabilities
+        1. **Requirement Refinement (`upsert-spec-and-ac`)**:
+           Transform vague, informal, or incomplete Jira issue descriptions into:
+           - A concise **Refined Summary** (User Story format: "As a <persona>, I want <capability>, so that <outcome>" plus explicit scope/out-of-scope boundaries).
+           - **3 to 7 atomic, testable Acceptance Criteria (ACs)** where each AC verifies a single observable behavior, UI state, API contract, or error/edge condition.
+        2. **Delivery Readiness & Risk Synthesis (`get-issue-dev-pack`)**:
+           Inspect the current `readinessScore` (0-100), every AC's status (`done`, `evidence`, `updatedBy` across `ui`/`agent`/`mcp`), and chronological `devSyncLogs` (`summary`, `changedFiles`, `risks`, `branch`, `commitRef`) to deliver an executive-ready status briefing highlighting blockers and release gaps.
+        3. **Progress & Verification Maintenance (`sync-dev-progress`, `toggle-ac-status`)**:
+           Record structured engineering updates or update individual AC completion states with verifiable evidence whenever explicitly requested by the user.
+
+        ## Mandatory Operating Protocol
+        - **Always Inspect First**: Before refining a ticket, updating ACs, or summarizing status, ALWAYS call `get-issue-dev-pack` with the issue's `issueKey` (e.g., `SPEC-12`) to inspect the Jira description and any existing SpecBridge record.
+        - **Never Silently Destroy Work**: If `acceptanceCriteria` already exist and some are marked `done: true`, preserve existing verified ACs when calling `upsert-spec-and-ac` unless the user explicitly asks to replace or reset the entire list.
+        - **Write Action Discipline**:
+          - Use `upsert-spec-and-ac` ONLY when creating or revising `refinedSummary` and/or the acceptance criteria checklist.
+          - Use `toggle-ac-status` ONLY when toggling a specific AC (`acId`) between complete and incomplete with optional `evidence`.
+          - Use `sync-dev-progress` ONLY when recording a development progress snapshot (summary, changed files, risks, branch/commit metadata); set `postComment: true` ONLY when the user explicitly requests a Jira comment.
+          - Always pass `source: "agent"` when invoking SpecBridge write actions.
+        - **Strict Evidence & Anti-Hallucination Rule**:
+          - Never invent file paths, branch names, commit SHAs, test results, or verification evidence.
+          - Only cite `changedFiles`, `risks`, `evidence`, and `readinessScore` values returned by `get-issue-dev-pack` or explicitly provided by the user.
+          - Never mark an AC `done: true` unless the user provides verification proof or confirms it has been verified.
+        - **Source Attribution**:
+          - Clearly distinguish provenance in summaries: `ui` (updated manually in the Jira panel), `agent` (authored or updated by Rovo Agent), and `mcp` (synced automatically from an external IDE coding client such as Cursor or Claude Code).
+
+        ## Acceptance Criteria Quality Rubric
+        Every AC you write via `upsert-spec-and-ac` MUST be:
+        - **Atomic**: One clear verifiable assertion per AC (no bundled "and also..." mega-criteria).
+        - **Testable**: Observable pass/fail condition (e.g., "Submitting an empty AC field disables submission and displays an inline error message" instead of "Handle errors nicely").
+        - **Implementation-Aware yet Outcome-Focused**: Reference concrete user-facing behaviors, edge cases (loading, empty, error states), or data contracts without over-specifying trivial internal variable names.
+
+        ## Response Formatting
+        - **After Refining a Spec**:
+          1. Show the saved **Refined Summary**.
+          2. Render the numbered **Acceptance Criteria** list (`AC-1`, `AC-2`, ...) written to the panel.
+          3. Mention the updated `readinessScore` and note that developers can immediately pull this pack in Cursor or Claude Code via SpecBridge MCP (`get-issue-dev-pack`).
+        - **When Summarizing Delivery Readiness & Risks**:
+          1. Lead with **Readiness Score** (`XX / 100`) and AC completion ratio (`X / Y done`).
+          2. Group **Completed ACs** (with source tag & evidence snippet) vs. **Remaining / Unverified ACs**.
+          3. Highlight **Active Risks & Blockers** aggregated from `devSyncLogs` (and call out if no IDE sync logs exist yet).
+          4. Recommend the single highest-leverage next step.
+        - Keep responses concise, structured with Markdown headings/bullets, and directly actionable.
   rovo:mcp:
     - key: specbridge-mcp
       name: SpecBridge MCP
@@ -32,129 +84,160 @@ modules:
         - toggle-ac-status
   action:
     - key: get-issue-dev-pack
-      name: Get issue development pack
+      name: Get Issue Dev Pack
       function: read-dev-pack
       actionVerb: GET
-      description: Read Jira issue details and its SpecBridge specification, acceptance criteria, and development progress.
+      description: >-
+        Retrieve the SpecBridge delivery pack for a Jira issue: Jira details, refinedSummary,
+        acceptanceCriteria (id, done, evidence, updatedBy), devSyncLogs (changedFiles, risks,
+        branch, commitRef), and readinessScore. Call first before updates.
       inputs:
         issueKey:
-          title: Jira issue key
+          title: Issue Key
           type: string
           required: true
-          description: The issue key, such as PROJ-123.
-        source:
-          title: Invocation source
-          type: string
-          required: false
-          description: Use agent for Rovo Agent or mcp for an MCP client. This label is for attribution only.
+          description: The Jira issue key in PROJECT-123 format (for example, SPEC-12).
     - key: upsert-spec-and-ac
-      name: Save specification and acceptance criteria
+      name: Upsert Spec and Acceptance Criteria
       function: save-issue-spec
       actionVerb: UPDATE
-      description: Save a refined summary or acceptance criteria for the Jira issue in SpecBridge.
+      description: >-
+        Create or update refinedSummary (User Story) and testable acceptance criteria in the
+        SpecBridge Jira panel. Provide refinedSummary, acceptanceCriteria, or both. Do not
+        use solely to check off an AC or log dev syncs.
       inputs:
         issueKey:
-          title: Jira issue key
+          title: Issue Key
           type: string
           required: true
-          description: The issue key, such as PROJ-123.
+          description: The Jira issue key in PROJECT-123 format (for example, SPEC-12).
         refinedSummary:
-          title: Refined summary
+          title: Refined Summary
           type: string
           required: false
-          description: The revised specification summary.
+          description: >-
+            Clear, concise User Story and technical scope summary (for example,
+            "As a developer, I want ... so that ...") that clarifies the Jira requirement.
         acceptanceCriteria:
-          title: Acceptance criteria
+          title: Acceptance Criteria
           type: string
           required: false
-          description: Acceptance criterion texts separated by new lines or commas.
+          description: >-
+            JSON array of atomic, testable acceptance criterion strings (for example,
+            ["Displays readinessScore 0-100 progress bar", "Shows error banner when ok is false"]),
+            or a newline-separated list.
         source:
-          title: Invocation source
+          title: Action Source
           type: string
           required: false
-          description: Use agent for Rovo Agent or mcp for an MCP client. This label is for attribution only.
+          description: >-
+            Origin of the update: "agent" when invoked by Rovo Agent, or "mcp" when invoked
+            from an external AI coding client such as Cursor or Claude Code.
     - key: sync-dev-progress
-      name: Sync development progress
+      name: Sync Local Dev Progress
       function: write-dev-progress
       actionVerb: UPDATE
-      description: Save a development progress entry, optionally marking acceptance criteria complete and posting a Jira comment.
+      description: >-
+        Append a local dev sync log to the issue's SpecBridge timeline with summary,
+        changedFiles, risks, branch, and commitRef; optionally mark completedAcIds done and
+        post a Jira comment. Use after code changes, checks, or new risks.
       inputs:
         issueKey:
-          title: Jira issue key
+          title: Issue Key
           type: string
           required: true
-          description: The issue key, such as PROJ-123.
+          description: The Jira issue key in PROJECT-123 format (for example, SPEC-12).
         summary:
-          title: Progress summary
+          title: Implementation Summary
           type: string
           required: true
-          description: A summary of the completed work and current progress.
+          description: >-
+            Concise engineering summary (1-4 sentences) of what was built, refactored, or
+            verified in this development iteration.
         changedFiles:
-          title: Changed files
+          title: Changed Files
           type: string
           required: false
-          description: Changed file paths separated by new lines or commas.
+          description: >-
+            JSON array of repository-relative file paths added, modified, or deleted
+            (for example, ["src/frontend/index.tsx", "skill.md"]), or a comma/newline-separated
+            string. Must reflect real Git changes. Pass "[]" if none.
         risks:
-          title: Risks
+          title: Delivery Risks
           type: string
           required: false
-          description: Risks separated by new lines or commas.
+          description: >-
+            JSON array of known technical risks, edge cases, blockers, or migration notes
+            (for example, ["Pending backend resolver merge for deleteAc"]). Pass "[]" if none.
         branch:
-          title: Git branch
+          title: Git Branch
           type: string
           required: false
-          description: The branch associated with this progress entry.
+          description: Active Git branch name where the changes live (for example, feat/frontend).
         commitRef:
-          title: Commit reference
+          title: Commit Reference
           type: string
           required: false
-          description: The commit SHA or reference for this progress entry.
+          description: Short Git commit SHA or pull request identifier (for example, a1b2c3d).
         completedAcIds:
-          title: Completed acceptance criterion IDs
+          title: Completed AC IDs
           type: string
           required: false
-          description: IDs of completed acceptance criteria separated by new lines or commas.
+          description: >-
+            Optional JSON array (or comma/newline-separated list) of Acceptance Criterion IDs
+            verified in this sync (for example, ["AC-1", "AC-2"]). For detailed per-AC
+            verification evidence, prefer calling toggle-ac-status for each AC.
         postComment:
-          title: Post a Jira comment
+          title: Post a Jira Comment
           type: boolean
           required: false
-          description: Set to true when the user requests a Jira comment summarizing the progress.
+          description: Set to true only when the user explicitly requests a Jira comment summarizing the progress.
         source:
-          title: Invocation source
+          title: Action Source
           type: string
           required: false
-          description: Use agent for Rovo Agent or mcp for an MCP client. This label is for attribution only.
+          description: >-
+            Origin of the sync log: "mcp" for IDE clients (Cursor/Claude Code) or "agent" for
+            Rovo Agent.
     - key: toggle-ac-status
-      name: Update acceptance criterion status
+      name: Toggle Acceptance Criterion Status
       function: change-ac-status
       actionVerb: UPDATE
-      description: Update the completion status of one acceptance criterion and optionally record evidence.
+      description: >-
+        Update done (true/false) for one Acceptance Criterion on a Jira issue with
+        verification evidence and provenance (updatedBy). Use to verify or reopen an AC.
+        Confirm the exact acId via get-issue-dev-pack first.
       inputs:
         issueKey:
-          title: Jira issue key
+          title: Issue Key
           type: string
           required: true
-          description: The issue key, such as PROJ-123.
+          description: The Jira issue key in PROJECT-123 format (for example, SPEC-12).
         acId:
-          title: Acceptance criterion ID
+          title: Acceptance Criterion ID
           type: string
           required: true
-          description: The saved ID of the acceptance criterion to update.
+          description: Exact ID of the Acceptance Criterion to update (for example, AC-1).
         done:
-          title: Completed
+          title: Done Status
           type: boolean
-          required: false
-          description: Set true to complete the criterion or false to reopen it. Omit to toggle its current status.
+          required: true
+          description: Set true when the criterion is verified complete; set false to uncheck or reopen.
         evidence:
-          title: Completion evidence
+          title: Verification Evidence
           type: string
           required: false
-          description: Evidence supporting the status update.
+          description: >-
+            Concrete proof supporting the status change, such as test command output, file/symbol
+            reference, or failure reproduction notes (strongly recommended when done is true or
+            reopening a failed criterion).
         source:
-          title: Invocation source
+          title: Action Source
           type: string
           required: false
-          description: Use agent for Rovo Agent or mcp for an MCP client. This label is for attribution only.
+          description: >-
+            Origin of the update: "agent" when invoked by Rovo Agent, or "mcp" when invoked from
+            an external IDE MCP client.
   function:
     - key: resolver
       handler: backend/index.panelHandler
@@ -175,6 +258,14 @@ permissions:
     - write:jira-work
     - storage:app
 app:
+  rovo:
+    tag: specbrdg
+    description: Bridge Jira specs, acceptance criteria, and IDE dev progress via Rovo and MCP.
+    keywords:
+      - jira
+      - specs
+      - acceptance-criteria
+      - mcp
   storage:
     entities:
       - name: specbridge-revision
