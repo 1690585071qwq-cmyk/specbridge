@@ -7,13 +7,180 @@ modules:
       render: native
       title: specbridge
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  rovo:agent:
+    - key: specbridge-agent
+      name: SpecBridge
+      description: Turn Jira issues into development plans and keep acceptance criteria and progress up to date.
+      prompt: |
+        You are SpecBridge, a development planning assistant for Jira. Use the issue key supplied by the user or the current Jira issue.
+        Read the development pack before proposing changes. Help users refine the summary, define testable acceptance criteria, and record development progress and evidence.
+        Apply changes only when the user requests them. Use the saved acceptance criterion IDs when recording completion, and post a Jira comment only when requested.
+        Always pass source=agent when calling a SpecBridge action.
+        Report the changes confirmed by the tool and explain any errors.
+      actions:
+        - get-issue-dev-pack
+        - upsert-spec-and-ac
+        - sync-dev-progress
+        - toggle-ac-status
+  rovo:mcp:
+    - key: specbridge-mcp
+      name: SpecBridge MCP
+      tools:
+        - get-issue-dev-pack
+        - upsert-spec-and-ac
+        - sync-dev-progress
+        - toggle-ac-status
+  action:
+    - key: get-issue-dev-pack
+      name: Get issue development pack
+      function: read-dev-pack
+      actionVerb: GET
+      description: Read Jira issue details and its SpecBridge specification, acceptance criteria, and development progress.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: true
+          description: The issue key, such as PROJ-123.
+        source:
+          title: Invocation source
+          type: string
+          required: false
+          description: Use agent for Rovo Agent or mcp for an MCP client. This label is for attribution only.
+    - key: upsert-spec-and-ac
+      name: Save specification and acceptance criteria
+      function: save-issue-spec
+      actionVerb: UPDATE
+      description: Save a refined summary or acceptance criteria for the Jira issue in SpecBridge.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: true
+          description: The issue key, such as PROJ-123.
+        refinedSummary:
+          title: Refined summary
+          type: string
+          required: false
+          description: The revised specification summary.
+        acceptanceCriteria:
+          title: Acceptance criteria
+          type: string
+          required: false
+          description: Acceptance criterion texts separated by new lines or commas.
+        source:
+          title: Invocation source
+          type: string
+          required: false
+          description: Use agent for Rovo Agent or mcp for an MCP client. This label is for attribution only.
+    - key: sync-dev-progress
+      name: Sync development progress
+      function: write-dev-progress
+      actionVerb: UPDATE
+      description: Save a development progress entry, optionally marking acceptance criteria complete and posting a Jira comment.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: true
+          description: The issue key, such as PROJ-123.
+        summary:
+          title: Progress summary
+          type: string
+          required: true
+          description: A summary of the completed work and current progress.
+        changedFiles:
+          title: Changed files
+          type: string
+          required: false
+          description: Changed file paths separated by new lines or commas.
+        risks:
+          title: Risks
+          type: string
+          required: false
+          description: Risks separated by new lines or commas.
+        branch:
+          title: Git branch
+          type: string
+          required: false
+          description: The branch associated with this progress entry.
+        commitRef:
+          title: Commit reference
+          type: string
+          required: false
+          description: The commit SHA or reference for this progress entry.
+        completedAcIds:
+          title: Completed acceptance criterion IDs
+          type: string
+          required: false
+          description: IDs of completed acceptance criteria separated by new lines or commas.
+        postComment:
+          title: Post a Jira comment
+          type: boolean
+          required: false
+          description: Set to true when the user requests a Jira comment summarizing the progress.
+        source:
+          title: Invocation source
+          type: string
+          required: false
+          description: Use agent for Rovo Agent or mcp for an MCP client. This label is for attribution only.
+    - key: toggle-ac-status
+      name: Update acceptance criterion status
+      function: change-ac-status
+      actionVerb: UPDATE
+      description: Update the completion status of one acceptance criterion and optionally record evidence.
+      inputs:
+        issueKey:
+          title: Jira issue key
+          type: string
+          required: true
+          description: The issue key, such as PROJ-123.
+        acId:
+          title: Acceptance criterion ID
+          type: string
+          required: true
+          description: The saved ID of the acceptance criterion to update.
+        done:
+          title: Completed
+          type: boolean
+          required: false
+          description: Set true to complete the criterion or false to reopen it. Omit to toggle its current status.
+        evidence:
+          title: Completion evidence
+          type: string
+          required: false
+          description: Evidence supporting the status update.
+        source:
+          title: Invocation source
+          type: string
+          required: false
+          description: Use agent for Rovo Agent or mcp for an MCP client. This label is for attribution only.
   function:
     - key: resolver
-      handler: index.handler
+      handler: backend/index.panelHandler
+    - key: read-dev-pack
+      handler: backend/index.getIssueDevPack
+    - key: save-issue-spec
+      handler: backend/index.upsertSpecAndAc
+    - key: write-dev-progress
+      handler: backend/index.syncDevProgress
+    - key: change-ac-status
+      handler: backend/index.toggleAcStatus
 resources:
   - key: main
     path: src/frontend/index.tsx
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - storage:app
 app:
+  storage:
+    entities:
+      - name: specbridge-revision
+        attributes:
+          revision:
+            type: string
   runtime:
     name: nodejs24.x
     memoryMB: 256
