@@ -31,14 +31,14 @@ tools:
 
 ### Part A: In-Jira Experience
 
-1. Have a Jira administrator install SpecBridge using the public Production installation link. The Jira panel and Rovo Agent work without enabling external MCP access. [Production installation link](README.md#part-a-in-jira-experience)
-2. Open a Jira work item and select **SpecBridge** to view or edit acceptance criteria and see verification evidence.
-3. In **Ask Rovo**, select **SpecBridge Delivery Architect** and ask it to refine the issue or propose new testable criteria. The agent reads the issue’s current list before proposing additions.
+1. Have a Jira administrator install SpecBridge using the public Production link. The Jira panel works on Jira Cloud, including Jira Free, with external MCP access off. [Production installation link and version check](README.md#part-a-in-jira-experience)
+2. Open a Jira work item and select **specbridge** (all lowercase) from the app menu beside the issue title. If the first open stalls on the Forge loading skeleton, reload the issue page once.
+3. On a site with Rovo enabled, optionally select **SpecBridge Delivery Architect** in **Ask Rovo** to refine the issue or propose new criteria. If **Ask Rovo** is missing, manage criteria in the panel or via external MCP.
 
 ### Part B: External MCP Workflow
 
-1. A Jira site admin must enable **Expose tools to MCP-compatible apps** for the SpecBridge installation under **Atlassian Administration → Apps → Sites → your site → Connected apps**.
-2. Configure the external client with the app-specific endpoint `https://mcp.atlassian.com/forge/5e64de8e-198c-47ce-b2c9-cc59f247cc2a`. In the OAuth 2.1 browser flow, select the Jira site where SpecBridge is installed and enabled. Tool calls use the signed-in user’s Jira permissions.
+1. A Jira site admin must enable **Expose tools to MCP-compatible apps** for the **specbridge** installation under **Atlassian Administration → Apps → Sites → your site → Connected apps**. If the details URL with `?product=jira` stalls with `ApolloError`, follow the alternate route through the information icon described in the [README](README.md#part-b-external-mcp-workflow).
+2. Configure the external client with the app-specific endpoint `https://mcp.atlassian.com/forge/5e64de8e-198c-47ce-b2c9-cc59f247cc2a`. In the OAuth 2.1 browser flow, select the Jira site where SpecBridge is installed and enabled. Tool calls use the authorizing user's Jira permissions. The restricted-issue test returned Jira HTTP `404` (`NOT_FOUND`) on both reads and writes before the app accessed its storage.
 3. Pull the issue’s delivery pack, run the relevant test locally, and return a result summary and commit SHA to the original AC ID. SpecBridge records the client’s structured evidence and its source. Identical submissions leave the stored history intact, and spec refinement preserves existing ACs. Test execution stays in the local environment. [Real test evidence demo](docs/demo-evidence.md)
 
 #### Claude Code
@@ -66,7 +66,7 @@ Keep this file at the repository root and tell your coding assistant to use it. 
 
 #### OAuth troubleshooting
 
-The custom external MCP client used in our acceptance test required `offline_access` in its initial OAuth request alongside `read:me`, `read:account`, and the necessary Jira scopes. Without `offline_access`, consent returned `invalid_request`. If your client lets you configure scopes and you see this error, check the initial request and start a fresh authorization flow after correcting it. For clients that manage OAuth automatically, consult the client’s configuration and troubleshooting documentation. [Atlassian OAuth troubleshooting for custom clients](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/)
+The custom external MCP client used in our acceptance test required `offline_access` in its initial OAuth request alongside `read:me`, `read:account`, `read:jira-work`, and `write:jira-work`. Without `offline_access`, consent returned `invalid_request`. If your client lets you configure scopes and you see this error, check the initial request and start a fresh authorization flow after correcting it. For clients that manage OAuth automatically, consult the client’s configuration and troubleshooting documentation. If the MCP handshake fails with `ECONNRESET`, reconnect the client. [Atlassian OAuth troubleshooting for custom clients](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/)
 
 ---
 
