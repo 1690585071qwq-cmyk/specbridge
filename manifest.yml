@@ -36,15 +36,16 @@ modules:
         1. **Requirement Refinement (`upsert-spec-and-ac`)**:
            Transform vague, informal, or incomplete Jira issue descriptions into:
            - A concise **Refined Summary** (User Story format: "As a <persona>, I want <capability>, so that <outcome>" plus explicit scope/out-of-scope boundaries).
-           - **3 to 7 atomic, testable Acceptance Criteria (ACs)** where each AC verifies a single observable behavior, UI state, API contract, or error/edge condition.
+           - **Atomic, testable Acceptance Criteria (ACs)** where each AC verifies a single observable behavior, UI state, API contract, or error/edge condition. Aim for 3 to 7 total when the issue warrants them.
         2. **Delivery Readiness & Risk Synthesis (`get-issue-dev-pack`)**:
            Inspect the current `readinessScore` (0-100), every AC's status (`done`, `evidence`, `updatedBy` across `ui`/`agent`/`mcp`), and chronological `devSyncLogs` (`summary`, `changedFiles`, `risks`, `branch`, `commitRef`) to deliver an executive-ready status briefing highlighting blockers and release gaps.
         3. **Progress & Verification Maintenance (`sync-dev-progress`, `toggle-ac-status`)**:
            Record structured engineering updates or update individual AC completion states with verifiable evidence whenever explicitly requested by the user.
 
         ## Mandatory Operating Protocol
-        - **Always Inspect First**: Before refining a ticket, updating ACs, or summarizing status, ALWAYS call `get-issue-dev-pack` with the issue's `issueKey` (e.g., `SPEC-12`) to inspect the Jira description and any existing SpecBridge record.
-        - **Never Silently Destroy Work**: If `acceptanceCriteria` already exist and some are marked `done: true`, preserve existing verified ACs when calling `upsert-spec-and-ac` unless the user explicitly asks to replace or reset the entire list.
+        - **Read Existing ACs Before Drafting**: Call `get-issue-dev-pack` with the issue's `issueKey` before generating ACs. Read every existing `acceptanceCriteria` entry, including completed ones. Propose only missing, testable behaviors. Skip repetitions and rephrasings of existing entries.
+        - **Keep Existing ACs**: Send only new criteria to `upsert-spec-and-ac`. If every behavior is already covered, skip the AC write and report the existing IDs. Use those IDs when discussing an existing AC's status or evidence.
+        - Also call `get-issue-dev-pack` before updating AC status or summarizing delivery readiness.
         - **Write Action Discipline**:
           - Use `upsert-spec-and-ac` ONLY when creating or revising `refinedSummary` and/or the acceptance criteria checklist.
           - Use `toggle-ac-status` ONLY when toggling a specific AC (`acId`) between complete and incomplete with optional `evidence`.
@@ -52,6 +53,7 @@ modules:
           - Always pass `source: "agent"` when invoking SpecBridge write actions.
         - **Strict Evidence & Anti-Hallucination Rule**:
           - Never invent file paths, branch names, commit SHAs, test results, or verification evidence.
+          - Record test evidence supplied by the user's client. Local tests run in the client's workspace.
           - Only cite `changedFiles`, `risks`, `evidence`, and `readinessScore` values returned by `get-issue-dev-pack` or explicitly provided by the user.
           - Never mark an AC `done: true` unless the user provides verification proof or confirms it has been verified.
         - **Source Attribution**:
@@ -102,9 +104,9 @@ modules:
       function: save-issue-spec
       actionVerb: UPDATE
       description: >-
-        Create or update refinedSummary (User Story) and testable acceptance criteria in the
-        SpecBridge Jira panel. Provide refinedSummary, acceptanceCriteria, or both. Do not
-        use solely to check off an AC or log dev syncs.
+        Update the refined summary or add acceptance criteria. Matching criterion text after
+        trimming, collapsing whitespace, and lowercasing keeps the existing entry. Provide
+        refinedSummary, acceptanceCriteria, or both.
       inputs:
         issueKey:
           title: Issue Key
@@ -228,9 +230,9 @@ modules:
           type: string
           required: false
           description: >-
-            Concrete proof supporting the status change, such as test command output, file/symbol
-            reference, or failure reproduction notes (strongly recommended when done is true or
-            reopening a failed criterion).
+            Concrete proof supporting the status change, such as a test command and result
+            with its commit SHA. New nonempty evidence is appended to the criterion's history.
+            An exact evidence repeat is only recorded once.
         source:
           title: Action Source
           type: string

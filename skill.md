@@ -3,8 +3,8 @@ name: specbridge
 description: >
   End-to-end Jira-to-IDE delivery loop powered by SpecBridge over Atlassian Remote MCP.
   Pulls structured Jira issue specs and acceptance criteria (ACs), guides implementation
-  and self-verification against every AC, and syncs implementation summaries, changed files,
-  delivery risks, and verified AC evidence back to Jira in real time.
+  and local verification, and syncs implementation summaries, changed files, delivery risks,
+  and documented local test results back to their Jira acceptance criteria.
 version: 1.0.0
 compatibility:
   - Cursor
@@ -27,18 +27,32 @@ tools:
 
 ---
 
-## 1. Quick Setup (SpecBridge Forge MCP)
+## 1. Quickstart
 
-Connect to the app-specific endpoint `https://mcp.atlassian.com/forge/5e64de8e-198c-47ce-b2c9-cc59f247cc2a`. A Jira site admin must enable **Expose tools to MCP-compatible apps** for the SpecBridge installation under **Connected apps**. During OAuth 2.1 authorization, select the Jira site where that installation is enabled. Tool calls use the signed-in user's Jira permissions.
+### Part A: In-Jira Experience
 
-### Claude Code
+1. Have a Jira administrator install SpecBridge using the public Production installation link. The Jira panel and Rovo Agent work without enabling external MCP access. [Production installation link](README.md#part-a-in-jira-experience)
+2. Open a Jira work item and select **SpecBridge** to view or edit acceptance criteria and see verification evidence.
+3. In **Ask Rovo**, select **SpecBridge Delivery Architect** and ask it to refine the issue or propose new testable criteria. The agent reads the issue’s current list before proposing additions.
+
+### Part B: External MCP Workflow
+
+1. A Jira site admin must enable **Expose tools to MCP-compatible apps** for the SpecBridge installation under **Atlassian Administration → Apps → Sites → your site → Connected apps**.
+2. Configure the external client with the app-specific endpoint `https://mcp.atlassian.com/forge/5e64de8e-198c-47ce-b2c9-cc59f247cc2a`. In the OAuth 2.1 browser flow, select the Jira site where SpecBridge is installed and enabled. Tool calls use the signed-in user’s Jira permissions.
+3. Pull the issue’s delivery pack, run the relevant test locally, and return a result summary and commit SHA to the original AC ID. SpecBridge records the client’s structured evidence and its source. Identical submissions leave the stored history intact, and spec refinement preserves existing ACs. Test execution stays in the local environment. [Real test evidence demo](docs/demo-evidence.md)
+
+#### Claude Code
+
 ```bash
 claude mcp add --transport http specbridge https://mcp.atlassian.com/forge/5e64de8e-198c-47ce-b2c9-cc59f247cc2a
 ```
-Run `/mcp` inside Claude Code to complete the OAuth 2.1 browser sign-in.
 
-### Cursor
-In Cursor, add the following SpecBridge connection in `.cursor/mcp.json` or Cursor Settings → MCP.
+Run `/mcp` inside Claude Code to complete the browser authorization.
+
+#### Cursor
+
+Add this connection in `.cursor/mcp.json` or in **Cursor Settings → MCP**.
+
 ```json
 {
   "mcpServers": {
@@ -48,11 +62,11 @@ In Cursor, add the following SpecBridge connection in `.cursor/mcp.json` or Curs
   }
 }
 ```
-Place this `skill.md` at the repository root (or import it into `.cursor/rules/` / `CLAUDE.md`) so your coding agent automatically follows the SpecBridge 3-step delivery loop.
+Keep this file at the repository root and tell your coding assistant to use it. You can also link it from the instructions file your client reads.
 
-### OAuth troubleshooting
+#### OAuth troubleshooting
 
-Include `offline_access` in the initial OAuth request alongside `read:me`, `read:account`, and the required Jira scopes. If the consent screen returns `invalid_request` after you approve it, check these scopes and start a new authorization flow. [Atlassian OAuth troubleshooting](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/)
+The custom external MCP client used in our acceptance test required `offline_access` in its initial OAuth request alongside `read:me`, `read:account`, and the necessary Jira scopes. Without `offline_access`, consent returned `invalid_request`. If your client lets you configure scopes and you see this error, check the initial request and start a fresh authorization flow after correcting it. For clients that manage OAuth automatically, consult the client’s configuration and troubleshooting documentation. [Atlassian OAuth troubleshooting for custom clients](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/)
 
 ---
 
@@ -132,7 +146,7 @@ Use the exact names returned by `tools/list` for the connected Jira site. Develo
 ---
 
 ### 4.2 `upsert-spec-and-ac`
-- **Purpose**: Create or update the issue's `refinedSummary` (User Story / technical scope) and `acceptanceCriteria` list inside the SpecBridge Jira panel. Provide `refinedSummary`, `acceptanceCriteria`, or both.
+- Update the refined summary, append new acceptance criteria, or do both. The backend trims, collapses whitespace, and lowercases text to match existing criteria. A match keeps the original ID, text, completion state, evidence, and attribution. Repeating the same input adds no copies.
 - **When to Trigger**:
   - `get-issue-dev-pack` returns an empty `refinedSummary` or zero `acceptanceCriteria`.
   - The original Jira description is vague, underspecified, or missing edge-case validation criteria, and the user asks you to refine or break down the ticket.
@@ -188,7 +202,7 @@ These MCP arguments mark `AC-2` complete as part of the sync.
 ---
 
 ### 4.4 `toggle-ac-status`
-- **Purpose**: Mark a specific Acceptance Criterion as complete (`done: true`) or incomplete/reopened (`done: false`), recording concrete verification `evidence` and provenance (`updatedBy: 'mcp'`).
+- Mark a specific acceptance criterion complete (`done: true`) or reopen it (`done: false`). New, distinct evidence is appended to the criterion’s evidence history. Resubmitting the same evidence keeps the existing history, and omitting evidence keeps it as well. An explicit empty string clears evidence when intentionally requested.
 - **When to Trigger**:
   - Immediately after verifying an AC via tests, typecheck, lint, runtime check, or explicit code inspection (`done: true` + `evidence`).
   - When a regression, failed test, or incomplete edge case invalidates a previously checked AC (`done: false` + failure explanation in `evidence`).
@@ -209,10 +223,10 @@ These MCP arguments mark `AC-2` complete as part of the sync.
 When acting on this skill, AI coding assistants **MUST** obey the following rules:
 
 1. **Pull Before Coding**: Always call `get-issue-dev-pack` before designing or editing code for a Jira ticket. Never guess `acId` values or requirements from memory.
-2. **Evidence Over Optimism**: Never set `done: true` on an AC unless you have actually verified the implementation (code inspection + relevant build/typecheck/lint/test execution). Include concise, factual `evidence`.
+2. **Record observed results.** Run the relevant checks locally. Set `done: true` only for criteria verified by those checks, and include the command, observed result, and commit SHA when applicable. Leave an untested or failed criterion unverified.
 3. **Truthful Git Metadata**: Populate `changedFiles`, `branch`, and `commitRef` from real local Git state (`git status`, `git diff --name-only`, `git rev-parse --abbrev-ref HEAD`, `git rev-parse --short HEAD`). Never invent filenames or commit hashes.
 4. **Explicit Risk Surfacing**: If tests could not be run, mocks were used, backend contracts are pending integration, or edge cases remain unhandled, explicitly record them in `risks` inside `sync-dev-progress`.
-5. **Respect Human Edits**: When calling `upsert-spec-and-ac` on a ticket that already has ACs, preserve existing completed criteria unless the user explicitly asks to replace them.
+5. **Respect human edits.** Read the existing AC list before proposing additions. Send only new criteria to `upsert-spec-and-ac` so the original entries and evidence stay intact.
 6. **Always Set Provenance**: When invoking write tools from Cursor, Claude Code, or other external MCP clients, pass `source: "mcp"` whenever supported so the Jira panel accurately badges updates as `mcp`.
 
 ---

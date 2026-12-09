@@ -3,8 +3,9 @@ import type { ActionSource, ApiResponse, DevSyncLog, SpecBridgeRecord } from '..
 import {
   asInput, criterionId, failure, issueKey, optionalBoolean, optionalText, RequestError, requiredText, respond, textList,
 } from '../requests';
-import { changeIssueSpec, findCriterion, loadIssueSpec, setCriterionStatus, updateSpec } from '../services/issueSpec';
+import { changeIssueSpec, findCriterion, loadIssueSpec, updateSpec } from '../services/issueSpec';
 import { postJiraComment } from '../services/jiraService';
+import { setCriterionStatus } from '../services/specService';
 
 function actionRequest(payload: unknown, context: unknown) {
   const input = asInput(payload);

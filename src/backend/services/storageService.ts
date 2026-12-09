@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout } from 'node:timers/promises';
 import { Filter, FilterConditions, ForgeKvsAPIError, kvs } from '@forge/kvs';
-import type { SpecBridgeRecord } from '../../shared/contracts';
-import { rememberLargestAcceptanceCriterionId } from './specService';
+import type { AcceptanceCriterion, SpecBridgeRecord } from '../../shared/contracts';
+import { rememberEvidenceDigests, rememberLargestAcceptanceCriterionId } from './specService';
 
 const MAX_DEV_SYNC_LOGS = 10;
 const MAX_UPDATE_ATTEMPTS = 5;
@@ -11,7 +12,10 @@ interface RecordRevision {
   revision: string;
 }
 
-type StoredRecord = SpecBridgeRecord & Partial<RecordRevision> & {
+type StoredCriterion = AcceptanceCriterion & { evidenceDigests?: string[] };
+
+type StoredRecord = Omit<SpecBridgeRecord, 'acceptanceCriteria'> & Partial<RecordRevision> & {
+  acceptanceCriteria: StoredCriterion[];
   largestCriterionId?: number;
 };
 
@@ -42,7 +46,14 @@ async function loadRecord(issueKey: string): Promise<{ record: SpecBridgeRecord;
       readinessScore: 0,
       updatedAt: new Date().toISOString(),
     };
-    const { revision, largestCriterionId, ...record } = stored;
+    const { revision, largestCriterionId, acceptanceCriteria, ...issue } = stored;
+    const record = {
+      ...issue,
+      acceptanceCriteria: acceptanceCriteria.map(({ evidenceDigests, ...criterion }) => {
+        rememberEvidenceDigests(criterion, evidenceDigests);
+        return criterion;
+      }),
+    };
     rememberLargestAcceptanceCriterionId(record, largestCriterionId);
     return { record, revision };
   } catch (cause) {
@@ -53,7 +64,7 @@ async function loadRecord(issueKey: string): Promise<{ record: SpecBridgeRecord;
 // The callback updates its draft synchronously and may run again when a competing write wins.
 export async function updateRecord<T>(
   issueKey: string,
-  update: (record: SpecBridgeRecord) => T,
+  update: (record: SpecBridgeRecord, timestamp: string) => T,
 ): Promise<{ record: SpecBridgeRecord; result: T }> {
   const normalizedKey = issueKey.trim().toUpperCase();
   const storageKey = `specbridge:issue:${normalizedKey}`;
@@ -61,13 +72,27 @@ export async function updateRecord<T>(
 
   for (let attempt = 1; ; attempt += 1) {
     const { record: draft, revision } = await loadRecord(normalizedKey);
-    const result = update(draft);
+    const previous = JSON.stringify(draft);
+    const timestamp = new Date().toISOString();
+    const result = update(draft, timestamp);
     const devSyncLogs = [...draft.devSyncLogs]
       .sort((left, right) => Date.parse(right.syncedAt) - Date.parse(left.syncedAt))
       .slice(0, MAX_DEV_SYNC_LOGS);
     const record = { ...draft, issueKey: normalizedKey, devSyncLogs };
+    // A replay that already matches the saved data needs no new revision or timestamp.
+    if (JSON.stringify(record) === previous) return { record, result };
+    record.updatedAt = timestamp;
     const nextRevision = randomUUID();
     const largestCriterionId = rememberLargestAcceptanceCriterionId(draft);
+    const storedRecord: StoredRecord = {
+      ...record,
+      revision: nextRevision,
+      largestCriterionId,
+      acceptanceCriteria: record.acceptanceCriteria.map((criterion) => {
+        const evidenceDigests = rememberEvidenceDigests(criterion);
+        return evidenceDigests.length ? { ...criterion, evidenceDigests } : criterion;
+      }),
+    };
     const conditions = new Filter<RecordRevision>().and('revision', revision === undefined
       ? FilterConditions.notExists()
       : FilterConditions.equalTo(revision));
@@ -75,7 +100,7 @@ export async function updateRecord<T>(
     try {
       // The guard and KVS record commit together, so a stale snapshot cannot overwrite a newer one.
       await kvs.transact()
-        .set(storageKey, { ...record, revision: nextRevision, largestCriterionId })
+        .set(storageKey, storedRecord)
         .set(revisionKey, { revision: nextRevision }, { entityName: REVISION_ENTITY, conditions })
         .execute();
       rememberLargestAcceptanceCriterionId(record, largestCriterionId);
@@ -87,8 +112,9 @@ export async function updateRecord<T>(
       if (attempt === MAX_UPDATE_ATTEMPTS) {
         throw new StorageError('The SpecBridge record changed while saving. Retry the update.', cause);
       }
-      const delayMs = 25 * 2 ** (attempt - 1);
-      await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+      // Reload and reapply against the winner's data. Stagger retries from concurrent invocations.
+      const delayMs = 25 * 2 ** (attempt - 1) + Math.floor(Math.random() * 25);
+      await setTimeout(delayMs);
     }
   }
 }

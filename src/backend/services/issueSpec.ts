@@ -16,14 +16,16 @@ export async function changeIssueSpec<T>(
   change: (record: SpecBridgeRecord, timestamp: string) => T,
 ) {
   const issue = await getJiraIssue(issueKey);
-  const update = await updateRecord(issue.key, (record) => {
-    const timestamp = new Date().toISOString();
+  const update = await updateRecord(issue.key, (record, timestamp) => {
     const result = change(record, timestamp);
     record.readinessScore = calculateReadinessScore(issue.description, record);
-    record.updatedAt = timestamp;
     return result;
   });
   return { issue, ...update };
+}
+
+function criterionTextKey(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 export function updateSpec(
@@ -34,13 +36,14 @@ export function updateSpec(
   timestamp: string,
 ): string[] {
   if (summary !== undefined) record.refinedSummary = summary;
-  const existingTexts = new Set(record.acceptanceCriteria.map((criterion) => criterion.text.trim()));
+  const existingTexts = new Set(record.acceptanceCriteria.map((criterion) => criterionTextKey(criterion.text)));
   const addedAcIds = [];
   for (const text of criteria) {
-    if (existingTexts.has(text)) continue;
-    const criterion = addAcceptanceCriterion(record, text, source, timestamp);
+    const textKey = criterionTextKey(text);
+    if (!textKey || existingTexts.has(textKey)) continue;
+    const criterion = addAcceptanceCriterion(record, text.trim(), source, timestamp);
     record.acceptanceCriteria.push(criterion);
-    existingTexts.add(text);
+    existingTexts.add(textKey);
     addedAcIds.push(criterion.id);
   }
   return addedAcIds;
@@ -50,19 +53,4 @@ export function findCriterion(record: SpecBridgeRecord, id: string): AcceptanceC
   const criterion = record.acceptanceCriteria.find((entry) => entry.id === id);
   if (!criterion) throw new RequestError(`Acceptance criterion ${id} was not found.`, 'NOT_FOUND');
   return criterion;
-}
-
-export function setCriterionStatus(
-  criterion: AcceptanceCriterion,
-  done: boolean,
-  evidence: string | undefined,
-  source: ActionSource,
-  timestamp: string,
-): void {
-  if (done === criterion.done && (evidence === undefined || (evidence || undefined) === criterion.evidence)) return;
-  criterion.done = done;
-  if (evidence) criterion.evidence = evidence;
-  if (evidence === '') delete criterion.evidence;
-  criterion.updatedBy = source;
-  criterion.updatedAt = timestamp;
 }

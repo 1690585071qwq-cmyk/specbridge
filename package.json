@@ -5,6 +5,8 @@
   "license": "MIT",
   "private": true,
   "scripts": {
+    "test": "node --test tests/*.test.cjs",
+    "demo:evidence": "node scripts/demo-evidence.cjs",
     "lint": "eslint src --ext .ts,.tsx",
     "typecheck": "tsc --noEmit"
   },

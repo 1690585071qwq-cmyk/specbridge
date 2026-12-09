@@ -4,9 +4,9 @@ import {
   asInput, criterionId, failure, issueKey, optionalBoolean, optionalText, RequestError, requiredText, respond, textList,
   type Input,
 } from '../requests';
-import { changeIssueSpec, findCriterion, loadIssueSpec, setCriterionStatus, updateSpec } from '../services/issueSpec';
+import { changeIssueSpec, findCriterion, loadIssueSpec, updateSpec } from '../services/issueSpec';
 import { postJiraComment } from '../services/jiraService';
-import { addAcceptanceCriterion } from '../services/specService';
+import { setCriterionStatus } from '../services/specService';
 
 const resolver = new Resolver();
 
@@ -46,7 +46,7 @@ resolver.define(RESOLVER_KEYS.TOGGLE_AC, handle(async (key, payload) => {
 resolver.define(RESOLVER_KEYS.ADD_AC, handle(async (key, payload) => {
   const text = requiredText(payload.text, 'text');
   const { record } = await changeIssueSpec(key, (draft, timestamp) => {
-    draft.acceptanceCriteria.push(addAcceptanceCriterion(draft, text, 'ui', timestamp));
+    updateSpec(draft, undefined, [text], 'ui', timestamp);
   });
   return record;
 }));

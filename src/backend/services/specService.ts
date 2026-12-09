@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto';
 import type { AcceptanceCriterion, ActionSource, DevSyncLog, SpecBridgeRecord } from '../../shared/contracts';
 
 const largestCriterionIds = new WeakMap<SpecBridgeRecord, number>();
+const evidenceDigestsByCriterion = new WeakMap<AcceptanceCriterion, string[]>();
 
 export function calculateReadinessScore(description: string, record: SpecBridgeRecord): number {
   const { acceptanceCriteria, devSyncLogs, refinedSummary } = record;
@@ -68,4 +70,44 @@ export function rememberLargestAcceptanceCriterionId(record: SpecBridgeRecord, p
 
   largestCriterionIds.set(record, largestId);
   return largestId;
+}
+
+function evidenceDigest(evidence: string): string {
+  return createHash('sha256').update(evidence).digest('hex');
+}
+
+// Old records store a single evidence string. Treat it as the first entry in the AC's history.
+export function rememberEvidenceDigests(criterion: AcceptanceCriterion, persisted?: string[]): string[] {
+  const digests = persisted ?? evidenceDigestsByCriterion.get(criterion)
+    ?? (criterion.evidence ? [evidenceDigest(criterion.evidence)] : []);
+  evidenceDigestsByCriterion.set(criterion, digests);
+  return digests;
+}
+
+export function setCriterionStatus(
+  criterion: AcceptanceCriterion,
+  done: boolean,
+  evidence: string | undefined,
+  source: ActionSource,
+  timestamp: string,
+): void {
+  let evidenceChanged = false;
+  if (evidence) {
+    const digest = evidenceDigest(evidence);
+    const digests = rememberEvidenceDigests(criterion);
+    if (!digests.includes(digest)) {
+      digests.push(digest);
+      criterion.evidence = criterion.evidence ? `${criterion.evidence}\n\n${evidence}` : evidence;
+      evidenceChanged = true;
+    }
+  } else if (evidence === '' && criterion.evidence !== undefined) {
+    delete criterion.evidence;
+    evidenceDigestsByCriterion.delete(criterion);
+    evidenceChanged = true;
+  }
+
+  if (done === criterion.done && !evidenceChanged) return;
+  criterion.done = done;
+  criterion.updatedBy = source;
+  criterion.updatedAt = timestamp;
 }
