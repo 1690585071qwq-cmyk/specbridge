@@ -12,7 +12,7 @@ compatibility:
   - Windsurf
   - VS Code (MCP)
   - Any MCP-compatible AI coding client
-mcp_server: https://mcp.atlassian.com/v2/mcp
+mcp_server: https://mcp.atlassian.com/forge/5e64de8e-198c-47ce-b2c9-cc59f247cc2a
 tools:
   - get-issue-dev-pack
   - upsert-spec-and-ac
@@ -27,28 +27,32 @@ tools:
 
 ---
 
-## 1. Quick Setup (Atlassian Remote MCP)
+## 1. Quick Setup (SpecBridge Forge MCP)
 
-SpecBridge exposes its Forge Rovo Actions through the **Atlassian Remote MCP Server** (`https://mcp.atlassian.com/v2/mcp`), authenticated via OAuth 2.1 under the user's Jira permissions.
+Connect to the app-specific endpoint `https://mcp.atlassian.com/forge/5e64de8e-198c-47ce-b2c9-cc59f247cc2a`. A Jira site admin must enable **Expose tools to MCP-compatible apps** for the SpecBridge installation under **Connected apps**. During OAuth 2.1 authorization, select the Jira site where that installation is enabled. Tool calls use the signed-in user's Jira permissions.
 
 ### Claude Code
 ```bash
-claude mcp add --transport http atlassian https://mcp.atlassian.com/v2/mcp
+claude mcp add --transport http specbridge https://mcp.atlassian.com/forge/5e64de8e-198c-47ce-b2c9-cc59f247cc2a
 ```
 Run `/mcp` inside Claude Code to complete the OAuth 2.1 browser sign-in.
 
 ### Cursor
-Add the Atlassian Remote MCP endpoint to your Cursor MCP configuration (`.cursor/mcp.json` or Cursor Settings -> MCP):
+In Cursor, add the following SpecBridge connection in `.cursor/mcp.json` or Cursor Settings → MCP.
 ```json
 {
   "mcpServers": {
-    "atlassian": {
-      "url": "https://mcp.atlassian.com/v2/mcp"
+    "specbridge": {
+      "url": "https://mcp.atlassian.com/forge/5e64de8e-198c-47ce-b2c9-cc59f247cc2a"
     }
   }
 }
 ```
 Place this `skill.md` at the repository root (or import it into `.cursor/rules/` / `CLAUDE.md`) so your coding agent automatically follows the SpecBridge 3-step delivery loop.
+
+### OAuth troubleshooting
+
+Include `offline_access` in the initial OAuth request alongside `read:me`, `read:account`, and the required Jira scopes. If the consent screen returns `invalid_request` after you approve it, check these scopes and start a new authorization flow. [Atlassian OAuth troubleshooting](https://support.atlassian.com/rovo/kb/mcp-v2-oauth-required-base-scopes-for-custom-clients/)
 
 ---
 
@@ -64,7 +68,7 @@ Every SpecBridge Jira Issue Panel stores a `SpecBridgeRecord` keyed by `issueKey
   - `evidence` *(optional)*: Concrete proof of verification (test command + result, symbol/file path, screenshot/check note).
   - `updatedBy`: Provenance tag — `'ui'` (Jira panel), `'agent'` (Rovo Agent), or `'mcp'` (external IDE client such as Cursor/Claude Code).
   - `updatedAt`: ISO-8601 timestamp.
-- **`devSyncLogs`** (`DevSyncLog[]`): Chronological development sync timeline with `summary`, `changedFiles`, `risks`, optional `branch` and `commitRef`, `source`, and `syncedAt`.
+- **`devSyncLogs`** (`DevSyncLog[]`): Development sync timeline, newest first, with `summary`, `changedFiles`, `risks`, optional `branch` and `commitRef`, `source`, and `syncedAt`.
 - **`readinessScore`** (`0–100`): Delivery readiness percentage derived from completed acceptance criteria and spec completeness.
 
 ---
@@ -93,16 +97,25 @@ Whenever you work on a Jira issue with SpecBridge, **strictly execute these 3 ph
                                   v
 +-------------------------------------------------------------------+
 |  STEP 3: Sync Progress & Auto-Check Verified ACs                  |
-|  - Call [sync-dev-progress] with summary, changedFiles, risks,    |
-|    branch, and commitRef.                                         |
-|  - Call [toggle-ac-status] for each verified AC with `done: true` |
-|    and concrete `evidence` (or `done: false` if a check fails).   |
+|  - Call [sync-dev-progress] with the summary and verified AC IDs |
+|    in completedAcIds. Include Git metadata and risks as needed.  |
+|  - Use [toggle-ac-status] to attach per-AC evidence or reopen    |
+|    a criterion when a check fails.                              |
 +-------------------------------------------------------------------+
 ```
 
 ---
 
 ## 4. Exposed SpecBridge MCP Tools
+
+Use the exact names returned by `tools/list` for the connected Jira site. Development adds `_development` to each action key. Production exposes the unsuffixed names in the left column. The examples below use the action keys.
+
+| Production tool | Development tool |
+| :--- | :--- |
+| `get-issue-dev-pack` | `get-issue-dev-pack_development` |
+| `upsert-spec-and-ac` | `upsert-spec-and-ac_development` |
+| `sync-dev-progress` | `sync-dev-progress_development` |
+| `toggle-ac-status` | `toggle-ac-status_development` |
 
 ### 4.1 `get-issue-dev-pack`
 - **Purpose**: Retrieve the complete SpecBridge delivery pack for a Jira issue, combining Jira issue metadata/description with the stored `SpecBridgeRecord` (`refinedSummary`, `acceptanceCriteria`, `devSyncLogs`, and `readinessScore`).
@@ -132,8 +145,8 @@ Whenever you work on a Jira issue with SpecBridge, **strictly execute these 3 ph
   | :--- | :--- | :---: | :--- |
   | `issueKey` | `string` | **Yes** | Target Jira issue key (e.g., `SPEC-12`). |
   | `refinedSummary` | `string` | No* | Concise User Story and technical scope statement (`As a ..., I want ..., so that ...` plus scope boundaries). (*At least one of `refinedSummary` or `acceptanceCriteria` is required.*) |
-  | `acceptanceCriteria` | `string` (JSON string array or newline-separated string; raw `string[]` also accepted) | No* | Ordered list of atomic, testable acceptance criteria statements (e.g., `["Panel renders readinessScore 0-100 with ProgressBar", "Invalid AC input shows inline validation error"]`). (*At least one of `refinedSummary` or `acceptanceCriteria` is required.*) |
-  | `source` | `'mcp' \| 'agent'` | No | Provenance marker; external IDE clients should pass `'mcp'`. |
+  | `acceptanceCriteria` | `string` | No* | JSON-encoded array of atomic, testable criterion strings or a newline-separated string. (*At least one of `refinedSummary` or `acceptanceCriteria` is required.*) |
+  | `source` | `string` | No | Set to `mcp` for an external IDE client or `agent` for Rovo Agent. |
 - **Expected Output**: `ApiResponse<{ issueKey: string, addedAcIds: string[], record: SpecBridgeRecord }>` containing generated AC IDs (`AC-1`, `AC-2`, ...) and recalculated `readinessScore`.
 
 ---
@@ -149,14 +162,28 @@ Whenever you work on a Jira issue with SpecBridge, **strictly execute these 3 ph
   | :--- | :--- | :---: | :--- |
   | `issueKey` | `string` | **Yes** | Target Jira issue key (e.g., `SPEC-12`). |
   | `summary` | `string` | **Yes** | Concise engineering summary of what was implemented and verified (1–4 sentences). |
-  | `changedFiles` | `string` (JSON string array or comma/newline-separated string; raw `string[]` also accepted) | No | Repository-relative paths of files added, modified, or deleted (sourced directly from `git diff --name-only` / `git status`). Pass `"[]"` if none. |
-  | `risks` | `string` (JSON string array or comma/newline-separated string; raw `string[]` also accepted) | No | Concrete technical risks, assumptions, migration caveats, or follow-up gaps. Pass `"[]"` if no risks remain. |
+  | `changedFiles` | `string` | No | JSON-encoded array or comma/newline-separated list of repository-relative paths from `git diff --name-only` or `git status`. Pass `"[]"` if none. |
+  | `risks` | `string` | No | JSON-encoded array of concrete technical risks, assumptions, migration caveats, or follow-up gaps. Pass `"[]"` if no risks remain. |
   | `branch` | `string` | No | Active Git branch name (e.g., `feat/frontend`). |
   | `commitRef` | `string` | No | Latest short commit SHA or PR reference (e.g., `c4f9a12`). |
-  | `completedAcIds` | `string` (JSON string array or comma/newline-separated string; raw `string[]` also accepted) | No | Optional convenience list of AC IDs verified by this sync (e.g., `["AC-1", "AC-2"]`). When granular per-AC `evidence` is needed, call `toggle-ac-status` for each AC. |
+  | `completedAcIds` | `string` | No | JSON-encoded array or comma/newline-separated list of verified AC IDs to mark complete. Use `toggle-ac-status` when you need to attach evidence to an individual AC. |
   | `postComment` | `boolean` | No | Set to `true` only when the user explicitly requests posting a Jira comment summarizing the progress (defaults to `false`). |
-  | `source` | `'mcp' \| 'agent'` | No | Provenance marker; external IDE clients should pass `'mcp'`. |
+  | `source` | `string` | No | Set to `mcp` for an external IDE client or `agent` for Rovo Agent. |
 - **Expected Output**: `ApiResponse<{ issueKey: string, logId: string, completedAcIds: string[], record: SpecBridgeRecord, commentStatus: 'not_requested' | 'posted' | 'failed', commentId?: string }>` with the new `DevSyncLog` entry and updated `readinessScore`.
+
+These MCP arguments mark `AC-2` complete as part of the sync.
+
+```json
+{
+  "issueKey": "SPEC-12",
+  "summary": "Verified the successful sign-in redirect in the integration test.",
+  "changedFiles": "[]",
+  "risks": "[]",
+  "completedAcIds": "[\"AC-2\"]",
+  "postComment": false,
+  "source": "mcp"
+}
+```
 
 ---
 
@@ -172,7 +199,7 @@ Whenever you work on a Jira issue with SpecBridge, **strictly execute these 3 ph
   | `acId` | `string` | **Yes** | Exact Acceptance Criterion ID returned by `get-issue-dev-pack` (e.g., `AC-1`). |
   | `done` | `boolean` | **Yes** | `true` to mark verified complete; `false` to uncheck / reopen. |
   | `evidence` | `string` | No* | Concrete verification proof (*strongly recommended whenever `done: true` or reopening*). Example: `"Verified via npm run typecheck & src/frontend/index.tsx:handleToggleAc"`. |
-  | `source` | `'mcp' \| 'agent'` | No | Provenance marker; external IDE clients should pass `'mcp'`. |
+  | `source` | `string` | No | Set to `mcp` for an external IDE client or `agent` for Rovo Agent. |
 - **Expected Output**: `ApiResponse<{ issueKey: string, acceptanceCriterion: AcceptanceCriterion, record: SpecBridgeRecord }>` with updated AC state and recalculated `readinessScore`.
 
 ---
@@ -201,7 +228,7 @@ Use these prompts directly in **Cursor** or **Claude Code** once Atlassian Remot
 > Pull `SPEC-15` using `get-issue-dev-pack`. The current ticket description is too high-level. Inspect the relevant modules in this codebase, draft a clear User Story (`refinedSummary`) and 4–6 concrete, testable acceptance criteria, and save them to Jira with `upsert-spec-and-ac` (`source: "mcp"`).
 
 ### Prompt 3 — Self-Verify Against ACs and Sync Progress Back to Jira (Step 2 -> Step 3)
-> Audit my current branch against every acceptance criterion in `SPEC-12` (`get-issue-dev-pack`). Run our typecheck/lint/test suite, inspect `git diff --name-only` and current branch/commit, then call `sync-dev-progress` with a concise summary, exact `changedFiles`, and any remaining `risks`. Finally, call `toggle-ac-status` (`done: true`, `source: "mcp"`) with concrete verification evidence for every AC that passes.
+> Audit my current branch against every acceptance criterion in `SPEC-12` (`get-issue-dev-pack`). Run our typecheck/lint/test suite and inspect `git diff --name-only` and the current branch and commit. Call `sync-dev-progress` with a concise summary, exact `changedFiles`, remaining `risks`, and verified `completedAcIds`. Use `toggle-ac-status` (`done: true`, `source: "mcp"`) when an AC needs its own verification evidence.
 
 ### Prompt 4 — Flag a Regression & Reopen a Failed AC
 > During local testing on `SPEC-12`, the empty-state validation failed when submitting whitespace-only input. Call `toggle-ac-status` to mark `AC-3` as `done: false` with the reproduction details in `evidence`, and log the regression risk via `sync-dev-progress` so the Jira panel reflects the real status.
