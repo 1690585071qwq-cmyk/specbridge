@@ -3,6 +3,7 @@ import { setTimeout } from 'node:timers/promises';
 import { Filter, FilterConditions, ForgeKvsAPIError, kvs } from '@forge/kvs';
 import type { AcceptanceCriterion, SpecBridgeRecord } from '../../shared/contracts';
 import { rememberEvidenceDigests, rememberLargestAcceptanceCriterionId } from './specService';
+import { hydrateCriterion } from './verificationService';
 
 const MAX_DEV_SYNC_LOGS = 10;
 const MAX_UPDATE_ATTEMPTS = 5;
@@ -51,7 +52,7 @@ async function loadRecord(issueKey: string): Promise<{ record: SpecBridgeRecord;
       ...issue,
       acceptanceCriteria: acceptanceCriteria.map(({ evidenceDigests, ...criterion }) => {
         rememberEvidenceDigests(criterion, evidenceDigests);
-        return criterion;
+        return hydrateCriterion(criterion);
       }),
     };
     rememberLargestAcceptanceCriterionId(record, largestCriterionId);
@@ -65,6 +66,7 @@ async function loadRecord(issueKey: string): Promise<{ record: SpecBridgeRecord;
 export async function updateRecord<T>(
   issueKey: string,
   update: (record: SpecBridgeRecord, timestamp: string) => T,
+  calculateScore: (record: SpecBridgeRecord) => number,
 ): Promise<{ record: SpecBridgeRecord; result: T }> {
   const normalizedKey = issueKey.trim().toUpperCase();
   const storageKey = `specbridge:issue:${normalizedKey}`;
@@ -75,13 +77,16 @@ export async function updateRecord<T>(
     const previous = JSON.stringify(draft);
     const timestamp = new Date().toISOString();
     const result = update(draft, timestamp);
+    // A rejected or repeated submission does not touch storage, even when a derived score changed.
+    if (JSON.stringify(draft) === previous) {
+      draft.readinessScore = calculateScore(draft);
+      return { record: draft, result };
+    }
     const devSyncLogs = [...draft.devSyncLogs]
       .sort((left, right) => Date.parse(right.syncedAt) - Date.parse(left.syncedAt))
       .slice(0, MAX_DEV_SYNC_LOGS);
-    const record = { ...draft, issueKey: normalizedKey, devSyncLogs };
-    // A replay that already matches the saved data needs no new revision or timestamp.
-    if (JSON.stringify(record) === previous) return { record, result };
-    record.updatedAt = timestamp;
+    const record = { ...draft, issueKey: normalizedKey, devSyncLogs, updatedAt: timestamp };
+    record.readinessScore = calculateScore(record);
     const nextRevision = randomUUID();
     const largestCriterionId = rememberLargestAcceptanceCriterionId(draft);
     const storedRecord: StoredRecord = {

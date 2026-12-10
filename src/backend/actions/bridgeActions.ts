@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import type { ActionSource, ApiResponse, DevSyncLog, SpecBridgeRecord } from '../../shared/contracts';
+import type { AcceptanceCriterion, ActionSource, ApiResponse, DevSyncLog, SpecBridgeRecord } from '../../shared/contracts';
 import {
   asInput, criterionId, failure, issueKey, optionalBoolean, optionalText, RequestError, requiredText, respond, textList,
 } from '../requests';
 import { changeIssueSpec, findCriterion, loadIssueSpec, updateSpec } from '../services/issueSpec';
 import { postJiraComment } from '../services/jiraService';
-import { setCriterionStatus } from '../services/specService';
+import {
+  applyVerification, COMMIT_HASH_PATTERN, isExecutionTimestamp, isTestCaseStatus,
+  MAX_VERIFICATION_SUMMARY_LENGTH, setManualCriterionStatus, SPEC_HASH_PATTERN, summarizeVerification,
+} from '../services/verificationService';
 
 function actionRequest(payload: unknown, context: unknown) {
   const input = asInput(payload);
@@ -23,7 +26,10 @@ function actionRequest(payload: unknown, context: unknown) {
 }
 
 export function getIssueDevPack(payload: unknown, context?: unknown) {
-  return respond(() => loadIssueSpec(actionRequest(payload, context).key));
+  return respond(async () => {
+    const pack = await loadIssueSpec(actionRequest(payload, context).key);
+    return { ...pack, ...summarizeVerification(pack.record.acceptanceCriteria) };
+  });
 }
 
 export function upsertSpecAndAc(payload: unknown, context?: unknown) {
@@ -49,11 +55,64 @@ export function toggleAcStatus(payload: unknown, context?: unknown) {
     const evidence = optionalText(input.evidence, 'evidence');
     const { record, result } = await changeIssueSpec(key, (draft, timestamp) => {
       const criterion = findCriterion(draft, id);
-      setCriterionStatus(criterion, done ?? !criterion.done, evidence, source, timestamp);
+      setManualCriterionStatus(criterion, done ?? !criterion.done, evidence, source, timestamp);
       return criterion;
     });
     return { issueKey: record.issueKey, acceptanceCriterion: result, record };
   });
+}
+
+type SubmitVerificationResult = {
+  issueKey: string;
+  acceptanceCriterion: AcceptanceCriterion;
+  record: SpecBridgeRecord;
+  message?: string;
+};
+
+export async function submitAcVerification(payload: unknown, context?: unknown): Promise<ApiResponse<SubmitVerificationResult>> {
+  try {
+    const { input, key, source } = actionRequest(payload, context);
+    if (input.issueKey === undefined || input.issueKey === null) throw new RequestError('issueKey is required.');
+    if (source === 'agent') throw new RequestError('Submit verification from the client that executed the test.');
+    const id = criterionId(input.acId);
+    const expectedSpecHash = requiredText(input.expectedSpecHash, 'expectedSpecHash').toLowerCase();
+    if (!SPEC_HASH_PATTERN.test(expectedSpecHash)) throw new RequestError('expectedSpecHash must contain 12 hexadecimal digits.');
+    const commitHash = requiredText(input.commitHash, 'commitHash').toLowerCase();
+    if (!COMMIT_HASH_PATTERN.test(commitHash)) throw new RequestError('commitHash must contain 7 to 64 hexadecimal digits.');
+    const testCommand = requiredText(input.testCommand, 'testCommand');
+    const testCaseName = requiredText(input.testCaseName, 'testCaseName');
+    const testCaseStatus = input.testCaseStatus;
+    if (!isTestCaseStatus(testCaseStatus)) throw new RequestError('testCaseStatus must be passed, failed, todo, or skipped.');
+    const exitCode = input.exitCode;
+    if (typeof exitCode !== 'number' || !Number.isSafeInteger(exitCode)) {
+      throw new RequestError('exitCode must be an integer.');
+    }
+    const summary = requiredText(input.summary, 'summary');
+    if ([...summary].length > MAX_VERIFICATION_SUMMARY_LENGTH) {
+      throw new RequestError(`summary must contain at most ${MAX_VERIFICATION_SUMMARY_LENGTH} characters.`);
+    }
+    const executedAt = optionalText(input.executedAt, 'executedAt');
+    if (executedAt !== undefined && !isExecutionTimestamp(executedAt)) {
+      throw new RequestError('executedAt must be an ISO 8601 timestamp with a timezone.');
+    }
+    const submission = {
+      expectedSpecHash, commitHash, testCommand, testCaseName, testCaseStatus, exitCode, summary, executedAt,
+    };
+
+    const { record, result } = await changeIssueSpec(key, (draft, timestamp) =>
+      applyVerification(findCriterion(draft, id), submission, timestamp));
+    const data: SubmitVerificationResult = { issueKey: record.issueKey, acceptanceCriterion: findCriterion(record, id), record };
+    if (result === 'mismatch') {
+      return failure(new RequestError('The acceptance criterion has a different spec hash. Refresh the issue dev pack and rerun the test.',
+        'SPEC_HASH_MISMATCH'), data);
+    }
+    if (result === 'not_run') {
+      data.message = `The test case was ${testCaseStatus}. Its verification status is unchanged.`;
+    }
+    return { ok: true, data };
+  } catch (error) {
+    return failure(error);
+  }
 }
 
 type SyncResult = {
@@ -103,7 +162,7 @@ export async function syncDevProgress(payload: unknown, context?: unknown): Prom
     const logId = randomUUID();
     const { record, result } = await changeIssueSpec(key, (draft, timestamp) => {
       const criteria = completedAcIds.map((id) => findCriterion(draft, id));
-      for (const criterion of criteria) setCriterionStatus(criterion, true, undefined, source, timestamp);
+      for (const criterion of criteria) setManualCriterionStatus(criterion, true, undefined, source, timestamp);
 
       const latest = draft.devSyncLogs[0];
       // Retrying the same update after a comment error should not append an identical log.

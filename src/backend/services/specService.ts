@@ -84,30 +84,19 @@ export function rememberEvidenceDigests(criterion: AcceptanceCriterion, persiste
   return digests;
 }
 
-export function setCriterionStatus(
-  criterion: AcceptanceCriterion,
-  done: boolean,
-  evidence: string | undefined,
-  source: ActionSource,
-  timestamp: string,
-): void {
-  let evidenceChanged = false;
+export function updateCriterionEvidence(criterion: AcceptanceCriterion, evidence?: string): boolean {
   if (evidence) {
     const digest = evidenceDigest(evidence);
     const digests = rememberEvidenceDigests(criterion);
     if (!digests.includes(digest)) {
       digests.push(digest);
       criterion.evidence = criterion.evidence ? `${criterion.evidence}\n\n${evidence}` : evidence;
-      evidenceChanged = true;
+      return true;
     }
   } else if (evidence === '' && criterion.evidence !== undefined) {
     delete criterion.evidence;
     evidenceDigestsByCriterion.delete(criterion);
-    evidenceChanged = true;
+    return true;
   }
-
-  if (done === criterion.done && !evidenceChanged) return;
-  criterion.done = done;
-  criterion.updatedBy = source;
-  criterion.updatedAt = timestamp;
+  return false;
 }

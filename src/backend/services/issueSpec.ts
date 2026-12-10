@@ -3,6 +3,7 @@ import { RequestError } from '../requests';
 import { getJiraIssue } from './jiraService';
 import { addAcceptanceCriterion, calculateReadinessScore } from './specService';
 import { readRecord, updateRecord } from './storageService';
+import { hydrateCriterion } from './verificationService';
 
 export async function loadIssueSpec(issueKey: string) {
   // Jira enforces the caller's issue permissions before we access app-owned storage.
@@ -16,11 +17,7 @@ export async function changeIssueSpec<T>(
   change: (record: SpecBridgeRecord, timestamp: string) => T,
 ) {
   const issue = await getJiraIssue(issueKey);
-  const update = await updateRecord(issue.key, (record, timestamp) => {
-    const result = change(record, timestamp);
-    record.readinessScore = calculateReadinessScore(issue.description, record);
-    return result;
-  });
+  const update = await updateRecord(issue.key, change, (record) => calculateReadinessScore(issue.description, record));
   return { issue, ...update };
 }
 
@@ -41,7 +38,7 @@ export function updateSpec(
   for (const text of criteria) {
     const textKey = criterionTextKey(text);
     if (!textKey || existingTexts.has(textKey)) continue;
-    const criterion = addAcceptanceCriterion(record, text.trim(), source, timestamp);
+    const criterion = hydrateCriterion(addAcceptanceCriterion(record, text.trim(), source, timestamp));
     record.acceptanceCriteria.push(criterion);
     existingTexts.add(textKey);
     addedAcIds.push(criterion.id);

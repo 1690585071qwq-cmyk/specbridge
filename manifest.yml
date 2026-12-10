@@ -18,7 +18,7 @@ modules:
         - Refine this Jira issue into a clear User Story and testable acceptance criteria
         - Summarize delivery readiness, completed ACs, and active engineering risks
         - Review the latest IDE dev sync logs and tell me what is blocking release
-        - Mark an acceptance criterion as verified with evidence
+        - Manually complete an acceptance criterion and add a progress note
       actions:
         - get-issue-dev-pack
         - upsert-spec-and-ac
@@ -37,10 +37,10 @@ modules:
            Transform vague, informal, or incomplete Jira issue descriptions into:
            - A concise **Refined Summary** (User Story format: "As a <persona>, I want <capability>, so that <outcome>" plus explicit scope/out-of-scope boundaries).
            - **Atomic, testable Acceptance Criteria (ACs)** where each AC verifies a single observable behavior, UI state, API contract, or error/edge condition. Aim for 3 to 7 total when the issue warrants them.
-        2. **Delivery Readiness & Risk Synthesis (`get-issue-dev-pack`)**:
-           Inspect the current `readinessScore` (0-100), every AC's status (`done`, `evidence`, `updatedBy` across `ui`/`agent`/`mcp`), and chronological `devSyncLogs` (`summary`, `changedFiles`, `risks`, `branch`, `commitRef`) to deliver an executive-ready status briefing highlighting blockers and release gaps.
-        3. **Progress & Verification Maintenance (`sync-dev-progress`, `toggle-ac-status`)**:
-           Record structured engineering updates or update individual AC completion states with verifiable evidence whenever explicitly requested by the user.
+        2. **Verification & Risk Synthesis (`get-issue-dev-pack`)**:
+           Read `verificationSummary`, each AC's `status` and `proof`, and `devSyncLogs` when summarizing delivery. Use `actionableAcIds` to prioritize stale, failed, and pending criteria.
+        3. **Progress & Manual Completion (`sync-dev-progress`, `toggle-ac-status`)**:
+           Record engineering updates or manually complete or reopen an AC when explicitly requested by the user.
 
         ## Mandatory Operating Protocol
         - **Read Existing ACs Before Drafting**: Call `get-issue-dev-pack` with the issue's `issueKey` before generating ACs. Read every existing `acceptanceCriteria` entry, including completed ones. Propose only missing, testable behaviors. Skip repetitions and rephrasings of existing entries.
@@ -48,14 +48,15 @@ modules:
         - Also call `get-issue-dev-pack` before updating AC status or summarizing delivery readiness.
         - **Write Action Discipline**:
           - Use `upsert-spec-and-ac` ONLY when creating or revising `refinedSummary` and/or the acceptance criteria checklist.
-          - Use `toggle-ac-status` ONLY when toggling a specific AC (`acId`) between complete and incomplete with optional `evidence`.
+          - Use `toggle-ac-status` ONLY to mark a specific AC (`acId`) manually complete or reopen it, with an optional evidence note.
           - Use `sync-dev-progress` ONLY when recording a development progress snapshot (summary, changed files, risks, branch/commit metadata); set `postComment: true` ONLY when the user explicitly requests a Jira comment.
+          - Manual completion through either action is recorded as `MANUAL`. Only a matching structured result from the external MCP verification tool can establish `VERIFIED`.
           - Always pass `source: "agent"` when invoking SpecBridge write actions.
         - **Strict Evidence & Anti-Hallucination Rule**:
           - Never invent file paths, branch names, commit SHAs, test results, or verification evidence.
-          - Record test evidence supplied by the user's client. Local tests run in the client's workspace.
+          - Record user-supplied evidence as a note. For structured verification, ask the client to run the test in its workspace and submit the result through MCP.
           - Only cite `changedFiles`, `risks`, `evidence`, and `readinessScore` values returned by `get-issue-dev-pack` or explicitly provided by the user.
-          - Never mark an AC `done: true` unless the user provides verification proof or confirms it has been verified.
+          - Mark an AC manually complete only at the user's explicit request. Describe a criterion as test-verified only if its current status is `VERIFIED`.
         - **Source Attribution**:
           - Clearly distinguish provenance in summaries: `ui` (updated manually in the Jira panel), `agent` (authored or updated by Rovo Agent), and `mcp` (synced automatically from an external IDE coding client such as Cursor or Claude Code).
 
@@ -71,8 +72,8 @@ modules:
           2. Render the numbered **Acceptance Criteria** list (`AC-1`, `AC-2`, ...) written to the panel.
           3. Mention the updated `readinessScore` and note that developers can immediately pull this pack in Cursor or Claude Code via SpecBridge MCP (`get-issue-dev-pack`).
         - **When Summarizing Delivery Readiness & Risks**:
-          1. Lead with **Readiness Score** (`XX / 100`) and AC completion ratio (`X / Y done`).
-          2. Group **Completed ACs** (with source tag & evidence snippet) vs. **Remaining / Unverified ACs**.
+          1. Lead with `verificationSummary.summaryLabel` and the number of test-verified criteria.
+          2. Group criteria by `status`. Use the historical `proof` on stale criteria to explain what changed and what needs retesting.
           3. Highlight **Active Risks & Blockers** aggregated from `devSyncLogs` (and call out if no IDE sync logs exist yet).
           4. Recommend the single highest-leverage next step.
         - Keep responses concise, structured with Markdown headings/bullets, and directly actionable.
@@ -84,15 +85,16 @@ modules:
         - upsert-spec-and-ac
         - sync-dev-progress
         - toggle-ac-status
+        - submit-ac-verification
   action:
     - key: get-issue-dev-pack
       name: Get Issue Dev Pack
       function: read-dev-pack
       actionVerb: GET
       description: >-
-        Retrieve the SpecBridge delivery pack for a Jira issue: Jira details, refinedSummary,
-        acceptanceCriteria (id, done, evidence, updatedBy), devSyncLogs (changedFiles, risks,
-        branch, commitRef), and readinessScore. Call first before updates.
+        Get Jira issue context, the refined spec, ACs with current specHash, status and proof,
+        actionableAcIds ordered stale before failed before pending, verificationSummary,
+        progress logs, and readinessScore. Call before writing or testing an AC.
       inputs:
         issueKey:
           title: Issue Key
@@ -140,9 +142,8 @@ modules:
       function: write-dev-progress
       actionVerb: UPDATE
       description: >-
-        Append a local dev sync log to the issue's SpecBridge timeline with summary,
-        changedFiles, risks, branch, and commitRef; optionally mark completedAcIds done and
-        post a Jira comment. Use after code changes, checks, or new risks.
+        Append a development log with summary, changed files, risks, branch, and commit.
+        Optionally mark ACs manually complete and post a Jira comment.
       inputs:
         issueKey:
           title: Issue Key
@@ -187,8 +188,7 @@ modules:
           required: false
           description: >-
             Optional JSON array (or comma/newline-separated list) of Acceptance Criterion IDs
-            verified in this sync (for example, ["AC-1", "AC-2"]). For detailed per-AC
-            verification evidence, prefer calling toggle-ac-status for each AC.
+            to mark manually complete, for example ["AC-1", "AC-2"].
         postComment:
           title: Post a Jira Comment
           type: boolean
@@ -206,9 +206,8 @@ modules:
       function: change-ac-status
       actionVerb: UPDATE
       description: >-
-        Update done (true/false) for one Acceptance Criterion on a Jira issue with
-        verification evidence and provenance (updatedBy). Use to verify or reopen an AC.
-        Confirm the exact acId via get-issue-dev-pack first.
+        Manually complete or reopen one AC with an optional evidence note and source.
+        Get the exact acId via get-issue-dev-pack. Use submit-ac-verification for test receipts.
       inputs:
         issueKey:
           title: Issue Key
@@ -224,15 +223,14 @@ modules:
           title: Done Status
           type: boolean
           required: true
-          description: Set true when the criterion is verified complete; set false to uncheck or reopen.
+          description: Set true for manual completion or false to reopen the AC.
         evidence:
-          title: Verification Evidence
+          title: Evidence Note
           type: string
           required: false
           description: >-
-            Concrete proof supporting the status change, such as a test command and result
-            with its commit SHA. New nonempty evidence is appended to the criterion's history.
-            An exact evidence repeat is only recorded once.
+            Optional note supporting a manual status change. New nonempty evidence is
+            appended to the criterion's history. An exact repeat is recorded once.
         source:
           title: Action Source
           type: string
@@ -240,6 +238,65 @@ modules:
           description: >-
             Origin of the update: "agent" when invoked by Rovo Agent, or "mcp" when invoked from
             an external IDE MCP client.
+    - key: submit-ac-verification
+      name: Submit AC Verification
+      function: write-ac-verification
+      actionVerb: UPDATE
+      description: >-
+        Submit an actual test case result for a Jira AC. Read the AC and its specHash first.
+        Send the result observed by the test runner. Verification requires the current hash,
+        a passed test case, and exit code zero.
+      inputs:
+        issueKey:
+          title: Issue Key
+          type: string
+          required: true
+          description: The Jira issue key in PROJECT-123 format.
+        acId:
+          title: Acceptance Criterion ID
+          type: string
+          required: true
+          description: The exact AC ID returned by get-issue-dev-pack, for example AC-1.
+        expectedSpecHash:
+          title: Expected Spec Hash
+          type: string
+          required: true
+          description: The 12-character hexadecimal specHash read for this AC before running the test.
+        commitHash:
+          title: Git Commit Hash
+          type: string
+          required: true
+          description: The hexadecimal Git commit hash for the code that was tested.
+        testCommand:
+          title: Test Command
+          type: string
+          required: true
+          description: The command that the client actually ran in its workspace.
+        testCaseName:
+          title: Test Case Name
+          type: string
+          required: true
+          description: The exact test case name in the runner output.
+        testCaseStatus:
+          title: Test Case Status
+          type: string
+          required: true
+          description: The observed case result. Use passed, failed, todo, or skipped.
+        exitCode:
+          title: Exit Code
+          type: integer
+          required: true
+          description: The integer process exit code from the test command.
+        summary:
+          title: Result Summary
+          type: string
+          required: true
+          description: A summary of the observed result, at most 280 characters.
+        executedAt:
+          title: Execution Time
+          type: string
+          required: false
+          description: ISO 8601 timestamp of the test run. Defaults to the time of receipt.
   function:
     - key: resolver
       handler: backend/index.panelHandler
@@ -251,6 +308,8 @@ modules:
       handler: backend/index.syncDevProgress
     - key: change-ac-status
       handler: backend/index.toggleAcStatus
+    - key: write-ac-verification
+      handler: backend/index.submitAcVerification
 resources:
   - key: main
     path: src/frontend/index.tsx

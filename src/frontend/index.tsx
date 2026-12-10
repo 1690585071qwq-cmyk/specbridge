@@ -59,7 +59,7 @@ const acItemCardStyles = xcss({
   padding: 'space.150',
 });
 
-const acItemDoneCardStyles = xcss({
+const acItemVerifiedCardStyles = xcss({
   backgroundColor: 'color.background.accent.green.subtlest',
   borderColor: 'color.border.success.subtle',
   borderStyle: 'solid',
@@ -716,8 +716,8 @@ const App = () => {
     () => record?.acceptanceCriteria ?? [],
     [record?.acceptanceCriteria]
   );
-  const completedAcCount = useMemo(
-    () => acceptanceCriteria.filter((item) => item.done).length,
+  const verifiedAcCount = useMemo(
+    () => acceptanceCriteria.filter((item) => item.status === 'VERIFIED').length,
     [acceptanceCriteria]
   );
   const sortedDevSyncLogs = useMemo(
@@ -831,7 +831,7 @@ const App = () => {
 
                 <Inline space="space.150" alignBlock="center">
                   <Text size="small" color="color.text.subtle">
-                    {completedAcCount} / {acceptanceCriteria.length} ACs verified
+                    {verifiedAcCount} / {acceptanceCriteria.length} ACs verified
                   </Text>
                   {record.updatedAt && (
                     <Text size="small" color="color.text.subtlest">
@@ -886,7 +886,7 @@ const App = () => {
             <Inline spread="space-between" alignBlock="center">
               <Inline space="space.100" alignBlock="center">
                 <Heading size="small">Acceptance Criteria</Heading>
-                <Badge appearance={completedAcCount === acceptanceCriteria.length && acceptanceCriteria.length > 0 ? 'added' : 'default'} max={999}>
+                <Badge appearance={verifiedAcCount === acceptanceCriteria.length && acceptanceCriteria.length > 0 ? 'added' : 'default'} max={999}>
                   {acceptanceCriteria.length}
                 </Badge>
               </Inline>
@@ -940,11 +940,13 @@ const App = () => {
                   const isDeleting = Boolean(deletingAcIds[criterion.id]);
                   const isRowBusy = isToggling || isDeleting;
                   const sourceMeta = SOURCE_META[criterion.updatedBy] ?? SOURCE_META.ui;
+                  const status = criterion.status ?? (criterion.done ? 'MANUAL' : 'PENDING');
+                  const isVerified = status === 'VERIFIED';
 
                   return (
                     <Box
                       key={criterion.id}
-                      xcss={criterion.done ? acItemDoneCardStyles : acItemCardStyles}
+                      xcss={isVerified ? acItemVerifiedCardStyles : acItemCardStyles}
                     >
                       <Stack space="space.100">
                         <Inline spread="space-between" alignBlock="start" space="space.100">
@@ -978,8 +980,8 @@ const App = () => {
                           <Lozenge appearance={sourceMeta.appearance} isBold>
                             {sourceMeta.label}
                           </Lozenge>
-                          <Lozenge appearance={criterion.done ? 'success' : 'default'}>
-                            {criterion.done ? 'VERIFIED' : 'OPEN'}
+                          <Lozenge appearance={isVerified ? 'success' : 'default'}>
+                            {status}
                           </Lozenge>
                           {criterion.updatedAt && (
                             <Text size="small" color="color.text.subtlest">

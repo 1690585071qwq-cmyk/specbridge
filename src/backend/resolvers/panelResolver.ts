@@ -6,7 +6,7 @@ import {
 } from '../requests';
 import { changeIssueSpec, findCriterion, loadIssueSpec, updateSpec } from '../services/issueSpec';
 import { postJiraComment } from '../services/jiraService';
-import { setCriterionStatus } from '../services/specService';
+import { editCriterionText, setManualCriterionStatus } from '../services/verificationService';
 
 const resolver = new Resolver();
 
@@ -38,7 +38,7 @@ resolver.define(RESOLVER_KEYS.TOGGLE_AC, handle(async (key, payload) => {
   const evidence = optionalText(payload.evidence, 'evidence');
   const { record } = await changeIssueSpec(key, (draft, timestamp) => {
     const criterion = findCriterion(draft, id);
-    setCriterionStatus(criterion, done ?? !criterion.done, evidence, 'ui', timestamp);
+    setManualCriterionStatus(criterion, done ?? !criterion.done, evidence, 'ui', timestamp);
   });
   return record;
 }));
@@ -56,6 +56,15 @@ resolver.define(RESOLVER_KEYS.DELETE_AC, handle(async (key, payload) => {
   const { record } = await changeIssueSpec(key, (draft) => {
     const criterion = findCriterion(draft, id);
     draft.acceptanceCriteria.splice(draft.acceptanceCriteria.indexOf(criterion), 1);
+  });
+  return record;
+}));
+
+resolver.define(RESOLVER_KEYS.UPDATE_AC_TEXT, handle(async (key, payload) => {
+  const id = criterionId(payload.acId);
+  const text = requiredText(payload.text, 'text');
+  const { record } = await changeIssueSpec(key, (draft, timestamp) => {
+    editCriterionText(findCriterion(draft, id), text, timestamp);
   });
   return record;
 }));

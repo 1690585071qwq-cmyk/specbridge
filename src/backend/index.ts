@@ -1,2 +1,2 @@
-export { getIssueDevPack, upsertSpecAndAc, syncDevProgress, toggleAcStatus } from './actions/bridgeActions';
+export { getIssueDevPack, upsertSpecAndAc, syncDevProgress, toggleAcStatus, submitAcVerification } from './actions/bridgeActions';
 export { panelHandler } from './resolvers/panelResolver';
